@@ -1,0 +1,12 @@
+# The retrieval pipeline. The mode is a gate-facing choice: changing it changes
+# what every variant sees, so it moves only with measured hit rate and MRR from
+# make retrieval-bench, and the RETRIEVAL_MODE environment variable overrides it
+# for experiments without touching this file.
+#
+# Measured on the 39 non-refusal questions (docs/findings/retrieval-hybrid.md):
+# dense 0.564 hit@5, hybrid 0.769, hybrid_rerank 0.744 at about 31 s per query
+# on CPU. The reranker did not pay rent, so hybrid is the default.
+retrieval:
+  mode: hybrid # dense | hybrid | hybrid_rerank
+  candidates: 30 # per first-stage list, and the size of the pool the reranker reads
+  rrf_k: 60 # reciprocal rank fusion constant

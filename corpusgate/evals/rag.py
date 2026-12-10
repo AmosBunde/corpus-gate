@@ -170,12 +170,12 @@ def get_backend(kind: str | None = None):
 def qdrant_retriever(k: int = 5):
     from corpusgate.retrieval import index
     from corpusgate.retrieval.embed import get_embedder
+    from corpusgate.retrieval.search import configured_retriever
 
-    client = index.get_client()
-    embedder = get_embedder("local")
+    retriever = configured_retriever(index.get_client(), get_embedder("local"))
 
     def retrieve(question: str) -> list[dict]:
-        return index.search(client, embedder, question, k=k)
+        return retriever.search(question, k=k)
 
     return retrieve
 

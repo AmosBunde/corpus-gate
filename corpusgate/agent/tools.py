@@ -5,12 +5,15 @@ structural through the agentic path: the loop can only cite what a
 tool returned. The tools take the index client, embedder, and
 normalized-store root as dependencies, so tests drive them against
 an in-memory index and fixture documents with no model anywhere.
+Search goes through a Retriever, so the agent sees the same pipeline
+(dense, hybrid, or reranked) as the one-shot RAG path; the default is
+dense, and the deployment passes the configured one.
 """
 
 import json
 from pathlib import Path
 
-from corpusgate.retrieval import index
+from corpusgate.retrieval.search import Retriever
 
 TOOL_DESCRIPTIONS = {
     "search_corpus": (
@@ -32,13 +35,18 @@ TOOL_DESCRIPTIONS = {
 
 
 class Toolbox:
-    def __init__(self, client, embedder, normalized_root: str | Path = "corpus/normalized"):
-        self._client = client
-        self._embedder = embedder
+    def __init__(
+        self,
+        client,
+        embedder,
+        normalized_root: str | Path = "corpus/normalized",
+        retriever: Retriever | None = None,
+    ):
+        self._retriever = retriever or Retriever(client, embedder, mode="dense")
         self._root = Path(normalized_root)
 
     def search_corpus(self, query: str, k: int = 5) -> list[dict]:
-        return index.search(self._client, self._embedder, query, k=k)
+        return self._retriever.search(query, k=k)
 
     def _document_chunks(self, doc_id: str) -> list[dict]:
         chunks_path = self._root / "chunks.jsonl"
@@ -70,25 +78,9 @@ class Toolbox:
         }
 
     def cross_reference(self, query: str, doc_ids: list[str], k: int = 3) -> dict:
-        from qdrant_client import models
-
-        vector = self._embedder.embed([query])[0]
-        results: dict[str, list[dict]] = {}
-        for doc_id in doc_ids[:4]:
-            hits = self._client.query_points(
-                index.COLLECTION,
-                query=vector,
-                limit=k,
-                with_payload=True,
-                query_filter=models.Filter(
-                    must=[
-                        models.FieldCondition(
-                            key="doc_id", match=models.MatchValue(value=doc_id)
-                        )
-                    ]
-                ),
-            ).points
-            results[doc_id] = [{**hit.payload, "score": float(hit.score)} for hit in hits]
+        results = {
+            doc_id: self._retriever.search(query, k=k, doc_id=doc_id) for doc_id in doc_ids[:4]
+        }
         return {"query": query, "per_document": results}
 
 

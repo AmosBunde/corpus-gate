@@ -21,7 +21,7 @@ define not_yet
 endef
 
 .PHONY: venv install lint format test \
-        eval-set ingest eval-base rag eval agent finetune gate smoke \
+        eval-set ingest retrieval-bench eval-base rag eval agent finetune gate smoke \
         judge agreement scoreboard fetch-corpus serve ui
 
 venv:
@@ -83,6 +83,9 @@ ingest:
 	$(PYTHON) -m corpusgate.ingest.parse
 	$(PYTHON) -m corpusgate.ingest.chunk
 	$(PYTHON) -m corpusgate.retrieval.index --embedder $(EMBEDDER)
+
+retrieval-bench:
+	$(PYTHON) -m corpusgate.evals.retrieval_bench $(if $(MODES),--modes $(MODES),)
 
 rag:
 	$(call not_yet,rag,M2)
