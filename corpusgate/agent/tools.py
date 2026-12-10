@@ -92,15 +92,20 @@ class Toolbox:
         return {"query": query, "per_document": results}
 
 
-def observed_chunk_ids(tool_name: str, result) -> set[str]:
-    """Every chunk ID a tool result exposed; the citable set grows from these."""
-    ids: set[str] = set()
+def observed_chunks(tool_name: str, result) -> dict[str, str]:
+    """Every chunk a tool result exposed, ID to text; the citable set grows from these."""
+    chunks: dict[str, str] = {}
     if tool_name == "search_corpus":
-        ids.update(r["chunk_id"] for r in result)
+        chunks.update((r["chunk_id"], r["text"]) for r in result)
     elif tool_name == "read_document":
         for c in result.get("chunks", []):
-            ids.add(c["chunk_id"])
+            chunks[c["chunk_id"]] = c["text"]
     elif tool_name == "cross_reference":
         for hits in result.get("per_document", {}).values():
-            ids.update(h["chunk_id"] for h in hits)
-    return ids
+            chunks.update((h["chunk_id"], h["text"]) for h in hits)
+    return chunks
+
+
+def observed_chunk_ids(tool_name: str, result) -> set[str]:
+    """Every chunk ID a tool result exposed."""
+    return set(observed_chunks(tool_name, result))

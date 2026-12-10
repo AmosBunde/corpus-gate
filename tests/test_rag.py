@@ -145,3 +145,18 @@ def test_local_backend_sends_the_answer_schema_as_grammar() -> None:
     _local_backend(transport).complete("q")
     response_format = transport.bodies[0]["response_format"]
     assert response_format["schema"] == ANSWER_SCHEMA
+
+
+def test_rag_drops_a_real_chunk_carrying_an_invented_quote() -> None:
+    backend = FakeBackend({
+        "answer": "Nevada law governs.",
+        "citations": [
+            {"chunk_id": "DOC-A#section-1:0", "quote": "the governing law is Nevada"},
+            {"chunk_id": "DOC-A#section-2:0", "quote": "Payment terms are NET thirty"},
+        ],
+        "refused": False,
+    })
+    variant = RagVariant(retriever=fake_retriever, backend=backend)
+    result = variant.answer({"question": "Which law governs?"})
+    assert [c.chunk_id for c in result.citations] == ["DOC-A#section-2:0"]
+    assert variant.unverified_quotes == 1 and variant.dropped_citations == 0

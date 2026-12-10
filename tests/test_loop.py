@@ -109,3 +109,17 @@ def test_step_prompt_counts_down_and_names_tools(toolbox: Toolbox) -> None:
     assert "6 of 6 steps" in first and "5 of 6 steps" in second
     assert "search_corpus" in first and "cross_reference" in first
     assert "step 1 search_corpus result" in second
+
+
+def test_observed_chunk_with_invented_quote_is_dropped(toolbox: Toolbox) -> None:
+    backend = ScriptedBackend([
+        _step("search_corpus", query="governing law"),
+        _step("answer", answer="Texas governs.", refused=False,
+              citations=[{"chunk_id": "DOC-A#section-1:0", "quote": "governing law is Texas"},
+                         {"chunk_id": "DOC-B#section-1:0", "quote": "governing law is Nevada"}]),
+    ])
+    variant = AgentVariant(toolbox=toolbox, backend=backend)
+    result = variant.answer({"id": "q-006", "question": "Which law governs?"})
+    assert [c.chunk_id for c in result.citations] == ["DOC-B#section-1:0"]
+    assert variant.unverified_quotes == 1 and variant.dropped_citations == 0
+    assert variant.traces["q-006"]["final"]["unverified_quotes"] == 1
