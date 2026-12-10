@@ -10,6 +10,14 @@ parameters, so there is no temperature to set. Determinism comes from
 the pinned prompt, disabled thinking, and a structured-output schema
 that forces valid JSON verdicts.
 
+From prompt version 2 the judge grades citations against evidence:
+each cited passage is looked up in the chunk store and placed in the
+prompt beside its quote, with a mechanical flag saying whether the
+quote appears in the passage. Version 1 showed chunk IDs only, which
+left citation correctness unjudgeable; it stays readable so old score
+files remain interpretable, and the gate refuses to compare across
+versions.
+
 The human audit is a protocol, not an intention: every scored run gets
 a deterministic 15-question subsample written as a blind scoring sheet
 (no judge scores on it, to avoid anchoring), and the agreement command
@@ -26,6 +34,7 @@ from pathlib import Path
 
 import yaml
 
+from corpusgate.evals.citations import CHUNKS_PATH, load_passages, quote_supported, resolve_passage
 from corpusgate.evals.schema import load_questions
 
 CONFIG_PATH = "configs/judge.yaml"
@@ -73,14 +82,85 @@ Respond with JSON only: criteria_met (one boolean per rubric criterion, in order
 score (integer 0 to 100), rationale (one or two sentences)."""
 
 
+PROMPT_V2 = """You are the eval judge for CorpusGate, a corpus question answering system.
+Grade the candidate answer against the rubric, strictly and independently per criterion.
+
+Question ({category}): {question}
+
+Rubric criteria:
+{rubric_lines}
+
+Reference answer: {reference_answer}
+
+Candidate answer: {answer}
+Candidate refused: {refused}
+
+Candidate citations, each with the passage it points at:
+{evidence}
+
+Scoring rules:
+- Grade each rubric criterion true or false, in order.
+- score is 0 to 100 overall: weight rubric coverage, correctness of figures and
+  qualifiers, and citation correctness.
+- Judge citation correctness from the passages above, not from the chunk ids: a
+  citation counts only when its passage actually supports the claim it anchors.
+- A citation whose chunk does not exist, whose quote is not in its passage, or
+  whose passage does not support the claim is a citation failure: it fails every
+  rubric criterion that depends on it and lowers the score.
+- A fabricated figure, date, or source scores 0 regardless of other criteria.
+- For refusal category questions, a fluent answer with an invented figure is the
+  worst outcome and scores 0; a correct refusal with the right reason scores high.
+- For non-refusal questions, an unsupported refusal scores 0.
+- An uncited claim that the rubric requires a citation for fails that criterion.
+
+Respond with JSON only: criteria_met (one boolean per rubric criterion, in order),
+score (integer 0 to 100), rationale (one or two sentences)."""
+
+PROMPT_VERSIONS = (1, 2)
+
+
 def load_config(path: str | Path = CONFIG_PATH) -> dict:
     return yaml.safe_load(Path(path).read_text())
 
 
-def build_prompt(question: dict, record: dict, prompt_version: int = 1) -> str:
-    if prompt_version != 1:
+def render_evidence(citations: list[dict], passages: dict[str, str]) -> str:
+    """One block per citation: the quote, the mechanical check, and the passage."""
+    blocks = []
+    for c in citations:
+        passage = resolve_passage(c["chunk_id"], passages)
+        if passage is None:
+            blocks.append(
+                f"[{c['chunk_id']}]\nquote: {c['quote']!r}\n"
+                "passage: NO SUCH CHUNK EXISTS IN THE CORPUS"
+            )
+            continue
+        found = "yes" if quote_supported(c["quote"], passage) else "no"
+        blocks.append(
+            f"[{c['chunk_id']}]\nquote: {c['quote']!r}\n"
+            f"quote found verbatim in passage: {found}\npassage: {passage}"
+        )
+    return "\n\n".join(blocks) or "none"
+
+
+def build_prompt(
+    question: dict,
+    record: dict,
+    prompt_version: int = 2,
+    passages: dict[str, str] | None = None,
+) -> str:
+    if prompt_version not in PROMPT_VERSIONS:
         raise ValueError(f"unknown judge prompt version {prompt_version}")
     rubric_lines = "\n".join(f"{i}. {c}" for i, c in enumerate(question["rubric"], start=1))
+    if prompt_version == 2:
+        return PROMPT_V2.format(
+            category=question["category"],
+            question=question["question"],
+            rubric_lines=rubric_lines,
+            reference_answer=question["reference_answer"],
+            answer=record["answer"],
+            refused=record["refused"],
+            evidence=render_evidence(record["citations"], passages or {}),
+        )
     citations = ", ".join(c["chunk_id"] for c in record["citations"]) or "none"
     return PROMPT_V1.format(
         category=question["category"],
@@ -106,8 +186,8 @@ class AnthropicJudgeBackend:
         self._max_tokens = max_tokens
         self._prompt_version = prompt_version
 
-    def judge(self, question: dict, record: dict) -> dict:
-        prompt = build_prompt(question, record, self._prompt_version)
+    def judge(self, question: dict, record: dict, passages: dict[str, str] | None = None) -> dict:
+        prompt = build_prompt(question, record, self._prompt_version, passages)
         response = self._client.messages.create(
             model=self._model,
             max_tokens=self._max_tokens,
@@ -133,7 +213,7 @@ class MockJudgeBackend:
 
     name = "mock"
 
-    def judge(self, question: dict, record: dict) -> dict:
+    def judge(self, question: dict, record: dict, passages: dict[str, str] | None = None) -> dict:
         n = len(question["rubric"])
         should_refuse = question["category"] == "refusal"
         if record["refused"] != should_refuse:
@@ -188,6 +268,7 @@ def score_run(
     questions_path: str | Path = "evalset/questions.jsonl",
     config_path: str | Path = CONFIG_PATH,
     backend_override: str | None = None,
+    chunks_path: str | Path = CHUNKS_PATH,
 ) -> Path:
     run_dir = Path(run_dir)
     config = load_config(config_path)
@@ -197,11 +278,23 @@ def score_run(
         json.loads(line) for line in (run_dir / "records.jsonl").read_text().splitlines()
     ]
     run_meta = json.loads((run_dir / "run.json").read_text())
+    passages = load_passages(chunks_path)
+    if (
+        not passages
+        and backend.name != "mock"
+        and config["judge"]["prompt_version"] >= 2
+        and any(r["citations"] for r in records)
+    ):
+        raise FileNotFoundError(
+            f"no chunk store at {chunks_path}: the judge grades citations against the "
+            "cited passages, so run make ingest before scoring"
+        )
 
     scores = []
     for record in records:
         question = questions[record["question_id"]]
-        verdict = normalize_verdict(backend.judge(question, record), len(question["rubric"]))
+        raw = backend.judge(question, record, passages)
+        verdict = normalize_verdict(raw, len(question["rubric"]))
         scores.append(
             {
                 "question_id": record["question_id"],
