@@ -7,8 +7,10 @@ refuse; the base variant gets the question and nothing else, which
 is the floor that shows what retrieval buys.
 
 Citations are structural: any citation naming a chunk ID that was
-not retrieved is dropped and counted, so a fabricated ID can never
-reach the judge dressed as evidence. The ranked retrieved list is
+not retrieved is dropped and counted, and so is any citation whose
+quote does not appear in the chunk it names, so neither a fabricated
+ID nor a fabricated quote can reach the judge dressed as evidence.
+The ranked retrieved list is
 recorded for the mechanical retrieval metrics regardless of what the
 model cites.
 
@@ -24,6 +26,7 @@ from pathlib import Path
 
 import yaml
 
+from corpusgate.evals.citations import quote_supported
 from corpusgate.evals.variants import Citation, VariantAnswer
 
 ANSWER_SCHEMA = {
@@ -48,7 +51,9 @@ ANSWER_SCHEMA = {
 RAG_PROMPT = """You answer questions about a corpus of commercial contracts.
 
 Use ONLY the contract excerpts below. Every factual claim must be supported by
-the excerpts and cited by chunk_id with a short supporting quote. If the
+the excerpts and cited by chunk_id with a short supporting quote copied word
+for word from that excerpt; a citation whose quote is not in its excerpt is
+discarded. If the
 excerpts do not contain the answer, refuse: set refused to true, explain that
 the corpus does not support an answer, and cite nothing. Never invent figures,
 dates, parties, or sources; if a value is shown as redacted, say so.
@@ -219,6 +224,7 @@ class RagVariant:
         self._retriever = retriever or qdrant_retriever(k)
         self._backend = backend or get_backend()
         self.dropped_citations = 0
+        self.unverified_quotes = 0
 
     def answer(self, question: dict) -> VariantAnswer:
         retrieved = self._retriever(question["question"])
@@ -230,14 +236,17 @@ class RagVariant:
         )
         payload = _normalize(payload)
         retrieved_ids = [c["chunk_id"] for c in retrieved]
-        allowed = set(retrieved_ids)
+        texts = {c["chunk_id"]: c["text"] for c in retrieved}
         citations = []
         for c in payload["citations"]:
-            if c["chunk_id"] in allowed:
-                citations.append(Citation(chunk_id=c["chunk_id"], quote=c["quote"]))
-            else:
+            if c["chunk_id"] not in texts:
                 self.dropped_citations += 1
                 print(f"dropped fabricated citation {c['chunk_id']!r}")
+            elif not quote_supported(c["quote"], texts[c["chunk_id"]]):
+                self.unverified_quotes += 1
+                print(f"dropped citation to {c['chunk_id']!r}: quote is not in the chunk")
+            else:
+                citations.append(Citation(chunk_id=c["chunk_id"], quote=c["quote"]))
         return VariantAnswer(
             answer=payload["answer"],
             citations=citations,

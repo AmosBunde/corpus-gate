@@ -4,7 +4,7 @@
 judge:
   backend: api # api | mock; mock is deterministic and exists for tests and CI only
   model: claude-sonnet-5
-  prompt_version: 1
+  prompt_version: 2 # 2 puts the cited passages in front of the judge; 1 showed chunk ids only
   max_tokens: 1024
 human_audit:
   subsample_size: 15

@@ -55,3 +55,44 @@ def test_smoke_run_selects_exactly_the_slice(tmp_path: Path) -> None:
     assert all(r["smoke"] for r in records)
     categories = {r["category"] for r in records}
     assert categories == {"lookup", "cross_reference", "synthesis", "refusal"}
+
+
+def test_oracle_quotes_the_gold_chunk_verbatim_when_the_store_exists(tmp_path: Path) -> None:
+    from corpusgate.evals.citations import quote_supported
+
+    chunks = {
+        "DOC#section-9:0": "9. GOVERNING LAW.\nNotices are sent by mail. Fees are due monthly.",
+        "DOC#section-9:1": "Disputes go to arbitration. This Agreement is governed by the laws "
+                           "of the State of Nevada.",
+        "DOC#section-90:0": "The governing laws of Nevada are unrelated to this section.",
+    }
+    store = tmp_path / "chunks.jsonl"
+    store.write_text(
+        "".join(json.dumps({"chunk_id": k, "text": v}) + "\n" for k, v in chunks.items())
+    )
+    oracle = variants.OracleVariant(chunks_path=store)
+    answer = oracle.answer({
+        "category": "lookup",
+        "reference_answer": "The agreement is governed by the laws of Nevada.",
+        "gold_anchors": ["DOC#section-9", "DOC#section-absent"],
+    })
+    found, missing = answer.citations
+    assert found.chunk_id == "DOC#section-9:1"
+    assert found.quote == "This Agreement is governed by the laws of the State of Nevada."
+    assert quote_supported(found.quote, chunks[found.chunk_id])
+    assert (missing.chunk_id, missing.quote) == ("DOC#section-absent", "")
+    assert answer.retrieved == ["DOC#section-9:1", "DOC#section-absent"]
+
+
+def test_oracle_falls_back_to_bare_anchors_without_a_store(tmp_path: Path) -> None:
+    oracle = variants.OracleVariant(chunks_path=tmp_path / "absent.jsonl")
+    answer = oracle.answer(
+        {"category": "lookup", "reference_answer": "A figure.", "gold_anchors": ["DOC#s"]}
+    )
+    assert [(c.chunk_id, c.quote) for c in answer.citations] == [("DOC#s", "")]
+
+
+def test_best_quote_respects_the_length_limit_and_stays_verbatim() -> None:
+    passage = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda"
+    overlap, quote = variants.best_quote(passage, "gamma delta", limit=30)
+    assert overlap == 2 and len(quote) <= 30 and quote in passage

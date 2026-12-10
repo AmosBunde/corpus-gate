@@ -2,13 +2,15 @@
 
 Each step the model either calls a tool or answers; observations
 append to the working transcript, and the citable set grows only
-from what tools actually returned. Step six forces the answer, so no
+from what tools actually returned. A citation survives only when its
+chunk was observed and its quote appears in that chunk. Step six forces the answer, so no
 request can hang or wander. Traces record every step for replay.
 """
 
 import time
 
-from corpusgate.agent.tools import TOOL_DESCRIPTIONS, Toolbox, observed_chunk_ids
+from corpusgate.agent.tools import TOOL_DESCRIPTIONS, Toolbox, observed_chunks
+from corpusgate.evals.citations import quote_supported
 from corpusgate.evals.rag import ANSWER_SCHEMA, _normalize, get_backend
 from corpusgate.evals.variants import Citation, VariantAnswer
 
@@ -58,7 +60,9 @@ Tools:
 - {tool_xref}
 
 Rules: every factual claim in a final answer must be cited by chunk_id from
-tool results with a short quote. If the corpus does not support an answer,
+tool results with a short quote copied word for word from that chunk; a
+citation whose quote is not in its chunk is discarded. If the corpus does not
+support an answer,
 answer with refused true and no citations. Never invent figures, dates,
 parties, or sources; if a value is shown as redacted, say so. You have
 {remaining} of {max_steps} steps left including this one; answer as soon as
@@ -110,6 +114,7 @@ class AgentVariant:
         self._toolbox = toolbox
         self._backend = backend or get_backend()
         self.dropped_citations = 0
+        self.unverified_quotes = 0
         self.traces: dict[str, dict] = {}
 
     def _tools(self) -> Toolbox:
@@ -132,7 +137,7 @@ class AgentVariant:
 
     def answer(self, question: dict) -> VariantAnswer:
         transcript_parts: list[str] = []
-        citable: list[str] = []
+        citable: dict[str, str] = {}
         trace: dict = {"question_id": question.get("id"), "steps": []}
         prompt_tokens = completion_tokens = 0
         final: dict | None = None
@@ -176,10 +181,9 @@ class AgentVariant:
                 break
 
             result = self._run_tool(action, payload)
-            observed = observed_chunk_ids(action, result)
+            observed = observed_chunks(action, result)
             for chunk_id in sorted(observed):
-                if chunk_id not in citable:
-                    citable.append(chunk_id)
+                citable.setdefault(chunk_id, observed[chunk_id])
             digest = _digest(action, result)
             transcript_parts.append(f"step {step_no} {action} result:\n{digest}")
             trace["steps"].append(
@@ -200,18 +204,23 @@ class AgentVariant:
             )
 
         assert final is not None
-        allowed = set(citable)
         citations = []
+        fabricated = unverified = 0
         for c in final["citations"]:
-            if c["chunk_id"] in allowed:
-                citations.append(Citation(chunk_id=c["chunk_id"], quote=c["quote"]))
+            if c["chunk_id"] not in citable:
+                fabricated += 1
+            elif not quote_supported(c["quote"], citable[c["chunk_id"]]):
+                unverified += 1
             else:
-                self.dropped_citations += 1
+                citations.append(Citation(chunk_id=c["chunk_id"], quote=c["quote"]))
+        self.dropped_citations += fabricated
+        self.unverified_quotes += unverified
         trace["final"] = {
             "answer": final["answer"],
             "refused": final["refused"],
             "citations": [c.chunk_id for c in citations],
-            "dropped_citations": len(final["citations"]) - len(citations),
+            "dropped_citations": fabricated,
+            "unverified_quotes": unverified,
         }
         if question.get("id"):
             self.traces[question["id"]] = trace
@@ -219,7 +228,7 @@ class AgentVariant:
             answer=final["answer"],
             citations=citations,
             refused=final["refused"],
-            retrieved=citable,
+            retrieved=list(citable),
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
         )

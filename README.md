@@ -187,7 +187,7 @@ Categories, with a minimum of ten questions each: `lookup`, `cross_reference`, `
 
 ### 5.2 Answer schema
 
-Every variant answers in this schema. An uncited claim is a scored failure; a fabricated chunk ID is a scored failure.
+Every variant answers in this schema. An uncited claim is a scored failure; a fabricated chunk ID is a scored failure. Two mechanical checks run before any judge sees an answer: a citation naming a chunk the model was never shown is dropped and counted, and so is a citation whose quote does not appear in the chunk it names (whitespace, case, and quote-mark typography are ignored; an ellipsis splits the quote into fragments that must appear in order).
 
 ```json
 {
@@ -200,7 +200,7 @@ Every variant answers in this schema. An uncited claim is a scored failure; a fa
 ### 5.3 Scoring
 
 - **Answer quality**: the pinned judge scores each answer against the rubric, 0 to 100 per question, averaged per category and overall.
-- **Citation correctness**: cited chunk IDs must exist and support the claims they anchor; scored by the judge with the cited passages in context.
+- **Citation correctness**: cited chunk IDs must exist and support the claims they anchor; scored by the judge with the cited passages in context. From judge prompt version 2 each citation reaches the judge as its quote, the passage looked up from the chunk store, and a flag saying whether the quote appears in that passage, so scoring a run requires the ingested corpus.
 - **Retrieval metrics**: hit rate at k and MRR against `gold_anchors`, computed mechanically and reported independently of answer quality; a retrieved chunk counts as a hit when its document and section match a gold anchor.
 - **Judge audit**: every full run samples 15 questions for human scoring; agreement (mean absolute difference and pass/fail agreement rate) is reported in the milestone finding.
 
@@ -218,6 +218,8 @@ smoke:
 ```
 
 A candidate is promoted only if its overall score exceeds the champion and no category drops more than `category_tolerance`. The tolerance is part of the gate, not a tuning knob: it never loosens to let a candidate through, and any change to it is a reviewed decision of its own. Every gate decision, promotion or rejection, is recorded in `runs/` and summarized in `docs/findings/`.
+
+Before comparing any scores the gate checks that they are comparable. The candidate must be a full run, not the smoke slice, scored by the judge pinned in `configs/judge.yaml` (backend, model, and prompt version); a run scored by the mock judge is never eligible. The champion must carry the same judge pins and the same question set hash as the candidate. A run that fails any of these checks is rejected with the reason named, and a change to the judge pins or the question set means the champion is re-scored or re-run before the next comparison.
 
 ## 6. Fine-tuning rules
 
