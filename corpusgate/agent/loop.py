@@ -121,8 +121,12 @@ class AgentVariant:
         if self._toolbox is None:
             from corpusgate.retrieval import index
             from corpusgate.retrieval.embed import get_embedder
+            from corpusgate.retrieval.search import configured_retriever
 
-            self._toolbox = Toolbox(index.get_client(), get_embedder("local"))
+            client, embedder = index.get_client(), get_embedder("local")
+            self._toolbox = Toolbox(
+                client, embedder, retriever=configured_retriever(client, embedder)
+            )
         return self._toolbox
 
     def _run_tool(self, action: str, step: dict):

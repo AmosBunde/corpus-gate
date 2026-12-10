@@ -118,13 +118,13 @@ The system diagram above is also rendered as an interactive page: [`system.html`
 corpus-gate/
   corpusgate/              Python package
     ingest/                parsers per source format, normalization, chunking
-    retrieval/             embeddings, index load, search
+    retrieval/             embeddings, index load, BM25, fusion, reranking, search
     agent/                 tools, loop, trace capture
     llm/                   backend abstraction: api | local
     evals/                 runner, judge, retrieval metrics, scoreboard, gate
     finetune/              pair curation, decontamination, LoRA training, registry
     serve/                 FastAPI app, auth, request logging
-  configs/                 eval.yaml, judge.yaml, models.yaml, ingest.yaml
+  configs/                 eval.yaml, judge.yaml, models.yaml, retrieval.yaml, finetune.yaml
   evalset/                 questions.jsonl, smoke.jsonl, human_scores/
   corpus/                  demo/ (committed slice), raw/ and normalized/ (gitignored)
   registry/                adapter versions + decontamination reports
@@ -158,6 +158,7 @@ Pinned defaults, versioned in `configs/models.yaml`:
 | API backend | claude-sonnet-5 |
 | Judge | claude-sonnet-5, prompt version pinned in `configs/judge.yaml` |
 | Embeddings | BAAI/bge-small-en-v1.5 via sentence-transformers, always local |
+| Reranker | BAAI/bge-reranker-base cross-encoder via sentence-transformers, always local |
 
 The base model and the judge model are pinned in configuration; swapping either one is a reviewed design decision with its own pull request, never a side effect of other work. An API-hosted judge transmits answer text during development eval runs; a `judge.backend: local` option exists for strict environments, and its agreement with the pinned judge is measured and reported before it is relied on.
 
@@ -247,6 +248,7 @@ Development proceeds milestone by milestone; each milestone starts only after th
 ```
 make eval-set     # validate the eval set (schema, category counts, smoke slice)
 make ingest       # parse, normalize, chunk, embed, load the vector DB
+make retrieval-bench  # hit rate and MRR per retrieval mode, no model answering, no judge
 make eval-base    # score the no-retrieval base model variant
 make rag          # build the one-shot RAG variant
 make eval         # full eval of the current variant (VARIANT=...)
@@ -413,3 +415,5 @@ No judged rows exist yet: the four category scores and overall require the pinne
 | RAG (local) | awaits judge | awaits judge | awaits judge | awaits judge | awaits judge | 0.564 | 0.455 | 139 s under eval load, 60.5 s interactive | $0 marginal; $0.0055 at api rates |
 
 The judged columns fill from the same recorded run the day the key exists; collection and scoring are separate passes, so no answers need regenerating.
+
+The row above predates hybrid retrieval. Measured with `make retrieval-bench` on the same 39 non-refusal questions, hybrid retrieval (dense plus BM25, fused) reaches a hit rate at 5 of 0.769 and an MRR of 0.610 against 0.564 and 0.455 for dense alone, and is now the default; a cross-encoder reranker measured 0.744 and 0.584 at about 31 seconds per query and stays off (details in `docs/findings/retrieval-hybrid.md`). A full run under hybrid retrieval replaces the row when it is recorded.
