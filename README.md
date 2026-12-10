@@ -413,3 +413,7 @@ No judged rows exist yet: the four category scores and overall require the pinne
 | RAG (local) | awaits judge | awaits judge | awaits judge | awaits judge | awaits judge | 0.564 | 0.455 | 139 s under eval load, 60.5 s interactive | $0 marginal; $0.0055 at api rates |
 
 The judged columns fill from the same recorded run the day the key exists; collection and scoring are separate passes, so no answers need regenerating.
+
+## License
+
+The code is released under the MIT License; see [`LICENSE`](LICENSE). The contract texts under `corpus/` are not covered by it: the CUAD v1 texts are licensed CC BY 4.0 by The Atticus Project, and the SEC EDGAR exhibits are public records. Attribution and details are in [`docs/corpus.md`](docs/corpus.md).

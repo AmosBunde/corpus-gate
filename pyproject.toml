@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Private corpus agent with an eval gate"
 readme = "README.md"
 requires-python = ">=3.11"
+license = { text = "MIT" }
 authors = [{ name = "Amos Bunde" }]
 dependencies = ["pyyaml>=6"]
 
